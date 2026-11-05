@@ -1,0 +1,35 @@
+A Sparse Optical Flow implementation (most commonly built using the Lucas-Kanade algorithm paired with the Shi-Tomasi corner detector) 
+calculates the motion of specific "interesting" feature points (like corners and edges) from one video frame to the next, rather than tracking every single pixel.
+Here is a breakdown of how the standard implementation works conceptually and through its core code structure.1. 
+The Core WorkflowFind Features to Track: Instead of processing every pixel, the algorithm searches the initial frame for sharp corners or high-contrast spots using a feature detector (like Shi-Tomasi).
+The Brightness Constancy Assumption: It assumes that the pixel intensity of an object doesn't change drastically between consecutive frames ($I(x, y, t) = I(x+u, y+v, t+1)$).
+The Lucas-Kanade Local Neighborhood Rule: 
+It assumes that neighboring pixels have similar motion vectors ($u, v$). By looking at a small local window around each feature point, it sets up a system of linear equations to solve for motion.Pyramidal Processing: 
+To handle fast motions (where pixels jump further than a local window can see), OpenCV builds an image pyramid (scaling down the image).
+Motion is tracked coarsely at lower resolutions and refined at higher resolutions.
+
+This dictionary defines the configuration parameters for Shi-Tomasi corner detection (cv2.goodFeaturesToTrack), 
+which determines which pixels in the image are selected as feature points to track.
+
+Here is what each parameter controls:
+
+Breakdown of feature_params
+maxCorners=100: Sets the maximum number of corner points to return. If the algorithm finds more than 100 strong corners in the frame, it sorts them by quality and keeps only the top 100. This caps computational load.
+
+qualityLevel=0.3: A threshold that filters out weak corners. OpenCV calculates a "cornerness" score for every point. The best corner in the image gets a score, and 0.3 means any corner whose score is less than 30% of the best corner's score is discarded. Higher values mean only the sharpest, most distinct corners are tracked.
+
+minDistance=7: The minimum Euclidean distance (in pixels) allowed between any two returned corners. Setting this to 7 prevents the algorithm from clustering all 100 corners onto a single high-contrast texture (like a textured patch of clothing), forcing it to distribute points across different parts of the frame.
+
+blockSize=7: The size of the local neighborhood (in pixels) used by the underlying corner detection operator to calculate derivatives and covariance matrices around each pixel. A larger block size looks at a broader area to decide if a pixel is a corner.
+
+
+To understand blockSize=7 more deeply, we have to look under the hood at how corner detectors (like Shi-Tomasi and Harris) actually figure out what a "corner" is.A single pixel on its own cannot be a corner—it's just a dot of color. To determine if a pixel is a corner, the algorithm has to look at its surrounding neighborhood. That neighborhood is a square window of size $7 \times 7$ pixels, centered on the pixel being evaluated
+
+The lk_params dictionary configures cv2.calcOpticalFlowPyrLK(), which is the core engine that actually tracks the movement of your chosen feature points from one video frame to the next using the Lucas-Kanade method.Here is what each parameter inside lk_params controls:
+Breakdown of lk_paramswinSize=(15, 15):What it is: The size of the search window (in pixels) used at each pyramid level during the optical flow calculation.Why it matters:
+ Lucas-Kanade assumes that a local patch of pixels moves together. When looking for where a feature point went in the next frame, it evaluates a $15 \times 15$ pixel neighborhood around that point.
+ Trade-off: A larger window can track faster or larger movements, but it risks blurring different moving objects if they cross paths inside that window. A smaller window is more precise for tiny movements.maxLevel=2:What it is: The 0-indexed maximum pyramid level. Setting this to 2 means OpenCV creates a 3-level image pyramid (Original resolution = Level 0, scaled down to 50% = Level 1, scaled down to 25% = Level 2).
+ Why it matters: Standard optical flow only works for small pixel movements (usually under a few pixels). If an object moves fast across the screen, a local window will completely miss it. By scaling the image down into a pyramid, a fast motion of 16 pixels at the original resolution becomes a tiny 2-pixel motion at Level 2. The algorithm tracks it roughly at the top level, then refines it down to the original resolution.criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, 0.03):What it is: The stopping criteria for the iterative mathematical solver that calculates the movement vectors ($u, v$).Breaking down the tuple:cv2.
+ 
+ TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT: Tells the algorithm to stop iterating when either of two conditions is met.10: The maximum count—the solver will run for at most 10 iterations per pyramid level.0.03: The epsilon ($\epsilon$)—the required accuracy threshold. If the movement estimate changes by less than 0.03 pixels between iterations, the algorithm considers it solved and stops early to save CPU time.
+
